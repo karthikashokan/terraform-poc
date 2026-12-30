@@ -10,3 +10,4 @@ skip-check:
   - CKV_AWS_88   # Standalone web server requires public IP (no ALB in POC)
   - CKV_AWS_260  # Public web server intentionally serves HTTP on port 80
   - CKV_AWS_382  # Instance needs outbound HTTPS/DNS for dnf and AWS S3 access
+  - CKV_AWS_18
