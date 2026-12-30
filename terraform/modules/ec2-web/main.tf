@@ -67,6 +67,7 @@ resource "aws_security_group" "this" {
 resource "aws_instance" "this" {
   ami                         = data.aws_ami.al2023.id
   instance_type               = var.instance_type
+  ebs_optimized               = true
   vpc_security_group_ids      = [aws_security_group.this.id]
   iam_instance_profile        = aws_iam_instance_profile.this.name
   associate_public_ip_address = true
