@@ -1,0 +1,120 @@
+name: "CD: Deploy Node.js & Terraform to Production"
+
+# Trigger exclusively on merges/pushes to the protected 'main' branch
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "terraform/**"
+      - ".github/workflows/cd.yml"
+
+permissions:
+  id-token: write # Required for AWS OIDC authentication
+  contents: read  # Required to checkout code
+
+env:
+  TF_WORKING_DIR: ./terraform
+  AWS_REGION: ap-south-1
+
+# Strictly serialize production deployments; never cancel an in-flight apply
+concurrency:
+  group: cd-terraform-production
+  cancel-in-progress: false
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # JOB 1: Package Application & Lock Exact Execution Plan
+  # ----------------------------------------------------------------------------
+  build-and-plan:
+    name: "Build Artifact & Generate Plan"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+
+      - name: Verify Node.js App
+        working-directory: ./app
+        run: |
+          npm ci
+          npm test
+
+      # Authenticate using the privileged DEPLOY IAM Role
+      - name: Configure AWS Credentials via OIDC (Deploy Role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_CD_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      # Initialize state, validate, and lock state while generating binary 'tfplan'
+      - name: Terraform Init, Validate & Plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform init
+          terraform validate
+          terraform plan -no-color -out=tfplan
+
+      # Upload the binary plan artifact so the deployment job applies this exact snapshot
+      - name: Upload Plan Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_WORKING_DIR }}/tfplan
+          retention-days: 1
+
+  # ----------------------------------------------------------------------------
+  # JOB 2: Gated Production Apply
+  # ----------------------------------------------------------------------------
+  deploy-production:
+    name: "Apply Infrastructure to Production"
+    needs: build-and-plan
+    runs-on: ubuntu-latest
+    environment: production # Pauses workflow until designated reviewers approve in GitHub UI
+    defaults:
+      run:
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC (Deploy Role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_CD_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Terraform Init
+        run: terraform init
+
+      # Download the exact binary 'tfplan' created in Job 1
+      - name: Download Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_WORKING_DIR }}
+
+      # Execute the saved plan (uploads app.zip & user_data.sh to S3, updates EC2)
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
+
+      - name: Output Web Server URL
+        run: echo "Node.js App Live at $(terraform output -raw web_server_url)"

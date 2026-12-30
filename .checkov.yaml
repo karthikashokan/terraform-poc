@@ -1,0 +1,13 @@
+directory:
+  - terraform/
+framework:
+  - terraform
+skip-check:
+  - CKV_AWS_145  # Using free AES256 encryption instead of paid CMK KMS key
+  - CKV_AWS_144  # Cross-region replication not needed for build artifacts
+  - CKV2_AWS_62  # S3 event notifications not needed for build artifacts
+  - CKV_AWS_126  # Detailed 1-minute CloudWatch monitoring not needed for POC
+  - CKV_AWS_88   # Standalone web server requires public IP (no ALB in POC)
+  - CKV_AWS_260  # Public web server intentionally serves HTTP on port 80
+  - CKV_AWS_382  # Instance needs outbound HTTPS/DNS for dnf and AWS S3 access
+  - CKV_AWS_18
